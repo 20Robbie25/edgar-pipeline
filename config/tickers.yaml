@@ -1,0 +1,8 @@
+# Companies to ingest from SEC EDGAR.
+# Tickers are resolved to CIKs via https://www.sec.gov/files/company_tickers.json
+tickers:
+  - AAPL
+  - MSFT
+  - NVDA
+  - GOOGL
+  - AMZN
