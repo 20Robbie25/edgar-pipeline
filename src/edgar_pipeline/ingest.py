@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import date
 from typing import Any
 
 import yaml
@@ -68,12 +69,62 @@ def _unit_entries(concept_block: dict[str, Any]) -> list[tuple[str, dict[str, An
     return entries
 
 
+def _period_days(point: dict[str, Any]) -> int | None:
+    start = point.get("start")
+    end = point.get("end")
+    if not start or not end:
+        return None
+    try:
+        start_date = date.fromisoformat(str(start)[:10])
+        end_date = date.fromisoformat(str(end)[:10])
+        return (end_date - start_date).days
+    except ValueError:
+        return None
+
+
 def _is_annual(point: dict[str, Any]) -> bool:
-    fp = str(point.get("fp") or "").upper()
-    form = str(point.get("form") or "")
-    if fp == "FY":
-        return True
-    return fp in {"", "FY"} and form in {"10-K", "10-K/A", "20-F", "20-F/A"}
+    """Return True for an annual duration or a fiscal year-end instant.
+
+    In SEC XBRL, `fy`/`fp` belong to the *filing*, not always the reported amount.
+    A 10-K includes prior-year comparatives that share the filing's fy/fp, so we
+    cannot treat every fp=FY point as the filing's fiscal year.
+    """
+    days = _period_days(point)
+    if days is not None:
+        form = str(point.get("form") or "")
+        fp = str(point.get("fp") or "").upper()
+        # 10-Q trailing-twelve-month figures can last ~365 days; only use annual filings.
+        if form not in {"10-K", "10-K/A", "20-F", "20-F/A"} and fp != "FY":
+            return False
+        frame = str(point.get("frame") or "")
+        # Duration frames like CY2024Q3 are quarterly, not annual.
+        if frame and (not frame.startswith("CY") or "Q" in frame):
+            return False
+        return 300 <= days <= 400
+    # Instant (balance-sheet) values. Apple's fiscal year ends in calendar Q3, so
+    # a 10-K year-end instant may carry a frame like CY2026Q3I. Key by end date.
+    if point.get("end"):
+        form = str(point.get("form") or "")
+        fp = str(point.get("fp") or "").upper()
+        if form in {"10-K", "10-K/A", "20-F", "20-F/A"}:
+            return True
+        return fp == "FY"
+    return False
+
+
+def _fiscal_year(point: dict[str, Any]) -> int | None:
+    # Prefer the period end date. SEC calendar "frame" values (CY2025 for a
+    # year ending 2026-01-25) follow the calendar, not the company's fiscal year.
+    end = str(point.get("end") or "")
+    if len(end) >= 4 and end[:4].isdigit():
+        return int(end[:4])
+    frame = str(point.get("frame") or "")
+    if frame.startswith("CY") and "Q" not in frame:
+        digits = "".join(ch for ch in frame[2:] if ch.isdigit())
+        if len(digits) >= 4:
+            return int(digits[:4])
+    fy = point.get("fy")
+    return int(fy) if fy is not None else None
 
 
 def extract_annual_series(
@@ -91,11 +142,10 @@ def extract_annual_series(
             for unit, point in _unit_entries(block):
                 if not _is_annual(point):
                     continue
-                fy = point.get("fy")
+                year = _fiscal_year(point)
                 val = point.get("val")
-                if fy is None or val is None:
+                if year is None or val is None:
                     continue
-                year = int(fy)
                 filed = str(point.get("filed") or "")
                 existing = best.get(year)
                 if existing is None or filed > existing.get("filed_date", ""):

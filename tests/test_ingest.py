@@ -88,3 +88,93 @@ def test_run_ingest_partial_when_one_ticker_missing(settings, store) -> None:
     assert result["status"] == "partial"
     assert result["companies"] == 1
     assert any("ZZZZ" in err for err in result["errors"])
+
+
+def test_extract_facts_uses_period_end_not_filing_fy() -> None:
+    """A 10-K restates prior years under the filing's fy; we must not collapse them."""
+    facts = {
+        "cik": 320193,
+        "entityName": "Apple Inc.",
+        "facts": {
+            "us-gaap": {
+                "Revenues": {
+                    "units": {
+                        "USD": [
+                            {
+                                "start": "2023-10-01",
+                                "end": "2024-09-28",
+                                "val": 100,
+                                "fy": 2026,
+                                "fp": "FY",
+                                "form": "10-K",
+                                "filed": "2026-11-03",
+                                "frame": "CY2024",
+                            },
+                            {
+                                "start": "2024-09-29",
+                                "end": "2025-09-27",
+                                "val": 110,
+                                "fy": 2026,
+                                "fp": "FY",
+                                "form": "10-K",
+                                "filed": "2026-11-03",
+                                "frame": "CY2025",
+                            },
+                            {
+                                "start": "2025-09-28",
+                                "end": "2026-09-26",
+                                "val": 120,
+                                "fy": 2026,
+                                "fp": "FY",
+                                "form": "10-K",
+                                "filed": "2026-11-03",
+                                "frame": "CY2026",
+                            },
+                            {
+                                "start": "2025-09-28",
+                                "end": "2026-06-27",
+                                "val": 80,
+                                "fy": 2026,
+                                "fp": "Q3",
+                                "form": "10-Q",
+                                "filed": "2026-07-31",
+                            },
+                        ]
+                    }
+                }
+            }
+        },
+    }
+    rows = extract_facts("0000320193", facts)
+    revenue = {r["fiscal_year"]: r["value"] for r in rows if r["concept"] == "Revenue"}
+    assert revenue == {2024: 100, 2025: 110, 2026: 120}
+
+
+def test_january_fiscal_year_uses_period_end_not_calendar_frame() -> None:
+    facts = {
+        "cik": 1045810,
+        "entityName": "NVIDIA CORP",
+        "facts": {
+            "us-gaap": {
+                "Revenues": {
+                    "units": {
+                        "USD": [
+                            {
+                                "start": "2025-01-27",
+                                "end": "2026-01-25",
+                                "val": 215_938_000_000,
+                                "fy": 2026,
+                                "fp": "FY",
+                                "form": "10-K",
+                                "filed": "2026-02-25",
+                                "frame": "CY2025",
+                            }
+                        ]
+                    }
+                }
+            }
+        },
+    }
+    rows = extract_facts("0001045810", facts)
+    revenue = {r["fiscal_year"]: r["value"] for r in rows if r["concept"] == "Revenue"}
+    assert revenue == {2026: 215_938_000_000}

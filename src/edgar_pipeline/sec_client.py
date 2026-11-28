@@ -25,6 +25,25 @@ def pad_cik(cik: int | str) -> str:
     return str(cik).strip().zfill(10)
 
 
+def _http_error_message(response: httpx.Response, url: str) -> str:
+    detail = f"SEC request failed: {response.status_code} for {url}"
+    body = response.text or ""
+    lowered = body.lower()
+    if response.status_code == 403 and "undeclared automated tool" in lowered:
+        return (
+            f"{detail}. The SEC rejected this User-Agent or source IP as an "
+            "undeclared automated tool. Set SEC_USER_AGENT to a name plus contact "
+            "email (no URL), and retry from a non-datacenter network if the header "
+            "is already set."
+        )
+    if response.status_code == 403 and "rate threshold" in lowered:
+        return (
+            f"{detail}. The SEC rate-limit or IP threshold was exceeded. Wait and "
+            "retry; keep traffic at or below 10 requests per second."
+        )
+    return detail
+
+
 class RateLimiter:
     """Serialize requests so we stay at or below max_per_second (SEC cap is 10)."""
 
@@ -106,7 +125,7 @@ class SecClient:
 
             if response.status_code >= 400:
                 raise httpx.HTTPStatusError(
-                    f"SEC request failed: {response.status_code} for {url}",
+                    _http_error_message(response, url),
                     request=response.request,
                     response=response,
                 )
