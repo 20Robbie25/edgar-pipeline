@@ -10,7 +10,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import BaseModel
 
 from edgar_pipeline.config import Settings, get_settings
@@ -18,6 +18,7 @@ from edgar_pipeline.logging_utils import audit, configure_logging
 from edgar_pipeline.rate_limit import SlidingWindowLimiter
 from edgar_pipeline.security import normalize_ticker, parse_bearer_token, tokens_match
 from edgar_pipeline.store import Store
+from edgar_pipeline.summary import DEFAULT_YEARS, MAX_YEARS, MIN_YEARS, summarize_company
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +57,13 @@ class RatioOut(BaseModel):
     debt_to_assets: float | None = None
     yoy_revenue_growth: float | None = None
     computed_at: str
+
+
+class SummaryOut(BaseModel):
+    ticker: str
+    name: str
+    years: int
+    summary: list[str]
 
 
 def create_app(
@@ -155,6 +163,16 @@ def create_app(
             raise HTTPException(status_code=404, detail=f"Unknown ticker: {ticker}")
         return company
 
+    def _wants_plain_text(request: Request) -> bool:
+        accept = request.headers.get("accept") or ""
+        parts = [part.strip().split(";", 1)[0].strip().lower() for part in accept.split(",") if part.strip()]
+        if "text/plain" not in parts:
+            return False
+        if "application/json" in parts:
+            return parts.index("text/plain") < parts.index("application/json")
+        return True
+
+
     @app.get("/health")
     def health() -> dict[str, str]:
         return {"status": "ok"}
@@ -188,6 +206,7 @@ def create_app(
         company = _company_or_404(ticker)
         return store.list_facts(company["cik"])
 
+
     @app.get(
         "/companies/{ticker}/ratios",
         response_model=list[RatioOut],
@@ -196,6 +215,33 @@ def create_app(
     def get_ratios(ticker: str) -> list[dict[str, Any]]:
         company = _company_or_404(ticker)
         return store.list_ratios(company["cik"])
+
+    @app.get(
+        "/companies/{ticker}/summary",
+        response_model=SummaryOut,
+        dependencies=[Depends(require_token)],
+        responses={200: {"content": {"application/json": {}, "text/plain": {}}}},
+    )
+    def get_summary(
+        request: Request,
+        ticker: str,
+        years: int = Query(default=DEFAULT_YEARS, ge=MIN_YEARS, le=MAX_YEARS),
+    ) -> SummaryOut | PlainTextResponse:
+        company = _company_or_404(ticker)
+        result = summarize_company(
+            company["name"],
+            store.list_ratios(company["cik"]),
+            facts=store.list_facts(company["cik"]),
+            years=years,
+        )
+        if _wants_plain_text(request):
+            return PlainTextResponse(result.text)
+        return SummaryOut(
+            ticker=company["ticker"],
+            name=company["name"],
+            years=years,
+            summary=result.paragraphs,
+        )
 
     return app
 

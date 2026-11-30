@@ -28,7 +28,8 @@ def settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Settings:
     monkeypatch.setenv("TICKERS_FILE", str(tickers))
     monkeypatch.setenv("API_RATE_LIMIT_PER_MINUTE", "60")
     clear_settings_cache()
-    settings = Settings()
+    # Ignore the developer's local .env so EDGAR_API_TOKEN_SHA256 cannot leak into tests.
+    settings = Settings(_env_file=None)
     yield settings
     clear_settings_cache()
 

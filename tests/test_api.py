@@ -106,7 +106,7 @@ def test_refuses_to_serve_without_token(tmp_path, monkeypatch) -> None:
     monkeypatch.delenv("EDGAR_API_TOKEN_SHA256", raising=False)
     monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "edgar.db"))
     clear_settings_cache()
-    settings = Settings()
+    settings = Settings(_env_file=None)
     store = Store(settings.database_path)
     app = create_app(settings=settings, store=store)
     with TestClient(app) as client:

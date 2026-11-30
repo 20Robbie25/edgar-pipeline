@@ -19,6 +19,9 @@ audit logs, pinned dependencies, and automated lint / test / security checks.
   for each fiscal year that has the needed inputs.
 - **Serve** read-only JSON endpoints behind a hashed bearer token, with
   per-IP rate limiting and ticker / pagination validation.
+- **Summarize** the latest fiscal years as plain-English sentences, either
+  from the CLI or at `GET /companies/{ticker}/summary`. The original
+  `/ratios` JSON is unchanged.
 
 It does **not** stream every EDGAR form, does not compute valuation models,
 does not implement user accounts, and does not claim to detect alpha.
@@ -103,7 +106,8 @@ curl -sS -H "Authorization: Bearer $EDGAR_API_TOKEN" \
 
 Other endpoints: `GET /health` (public), `GET /companies`,
 `GET /companies/{ticker}`, `GET /companies/{ticker}/filings?limit=25`,
-`GET /companies/{ticker}/facts`, `GET /companies/{ticker}/ratios`.
+`GET /companies/{ticker}/facts`, `GET /companies/{ticker}/ratios`,
+`GET /companies/{ticker}/summary?years=3`.
 
 Optional local hooks:
 
@@ -114,6 +118,40 @@ pytest
 
 CI (GitHub Actions) runs Ruff, Bandit, detect-secrets, and pytest on every
 push and pull request to `main`.
+
+## Readable summaries
+
+The `/ratios` endpoint still returns the raw JSON numbers. To read the same
+figures as sentences, use the CLI or the summary endpoint. Percents are
+rounded to one decimal place. A ratio that is null is omitted rather than
+guessed; the `debt_to_assets` figure is described as liabilities relative
+to assets.
+
+```bash
+edgar-pipeline summarize AAPL --years 3
+```
+
+The following output came from a local `data/edgar.db` after ingesting AAPL;
+it is not a live SEC call:
+
+```
+In fiscal 2026, which ended September 26, 2026, Apple Inc. kept 27.6 cents of profit per dollar of revenue (net margin 27.6%). Liabilities were 72.3% of assets, down from 79.5% the year before. Revenue grew 15.1% from the prior year.
+
+In fiscal 2025, which ended September 27, 2025, Apple Inc. kept 26.9 cents of profit per dollar of revenue (net margin 26.9%). Liabilities were 79.5% of assets, down from 84.4% the year before. Revenue grew 6.4% from the prior year.
+
+In fiscal 2024, which ended September 28, 2024, Apple Inc. kept 24.0 cents of profit per dollar of revenue (net margin 24.0%). Liabilities were 84.4% of assets, up from 82.4% the year before. Revenue grew 2.0% from the prior year.
+```
+
+```bash
+# JSON: {"ticker","name","years","summary": [paragraphs]}
+curl -sS -H "Authorization: Bearer $EDGAR_API_TOKEN" \
+  "http://127.0.0.1:8000/companies/AAPL/summary?years=3"
+
+# Same text the CLI prints
+curl -sS -H "Authorization: Bearer $EDGAR_API_TOKEN" \
+  -H "Accept: text/plain" \
+  "http://127.0.0.1:8000/companies/AAPL/summary?years=3"
+```
 
 ## Security design
 
