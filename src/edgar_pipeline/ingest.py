@@ -24,7 +24,6 @@ CONCEPT_ALIASES: dict[str, tuple[str, ...]] = {
         "Revenues",
         "SalesRevenueNet",
         "RevenueFromContractWithCustomerIncludingAssessedTax",
-        "SalesRevenueGoodsNet",
     ),
     "NetIncome": (
         "NetIncomeLoss",
@@ -139,6 +138,7 @@ def extract_annual_series(
             block = taxonomy.get(alias)
             if not block:
                 continue
+            series: dict[int, dict[str, Any]] = {}
             for unit, point in _unit_entries(block):
                 if not _is_annual(point):
                     continue
@@ -147,9 +147,9 @@ def extract_annual_series(
                 if year is None or val is None:
                     continue
                 filed = str(point.get("filed") or "")
-                existing = best.get(year)
+                existing = series.get(year)
                 if existing is None or filed > existing.get("filed_date", ""):
-                    best[year] = {
+                    series[year] = {
                         "fiscal_year": year,
                         "fiscal_period": "FY",
                         "end_date": str(point.get("end") or f"{year}-12-31"),
@@ -158,9 +158,8 @@ def extract_annual_series(
                         "form": point.get("form"),
                         "filed_date": filed or None,
                     }
-            if best:
-                # Prefer the first alias that produced any annual values.
-                return best
+            for year, row in series.items():
+                best.setdefault(year, row)
     return best
 
 
